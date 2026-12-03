@@ -10,6 +10,7 @@ import {
 } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { ExamType, isDraftRecord, parseExamDetails } from '@/lib/examUtils'
+import { preOralGrades } from '@/data/preOralGrades'
 import { LiquidSegmentedControl } from '@/components/LiquidSegmentedControl'
 import Link from 'next/link'
 
@@ -28,12 +29,14 @@ interface ExamRecord {
 
 type SortOption = 'name-asc' | 'name-desc' | 'score-desc' | 'score-asc'
 
+type PeriodFilter = 'ALL' | ExamType | 'PREORAL'
+
 export default function ViewScore() {
   const [exams, setExams] = useState<ExamRecord[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [activeTab, setActiveTab] = useState<'BSIT 2-A' | 'BSIT 2-B' | 'ALL'>('BSIT 2-A')
-  const [examPeriodFilter, setExamPeriodFilter] = useState<'ALL' | ExamType>('ALL')
+  const [examPeriodFilter, setExamPeriodFilter] = useState<PeriodFilter>('PREORAL')
   const [searchQuery, setSearchQuery] = useState('')
   const [sortBy, setSortBy] = useState<SortOption>('name-asc')
   const [expandedRow, setExpandedRow] = useState<string | null>(null)
@@ -111,25 +114,56 @@ export default function ViewScore() {
       })
   }, [submittedExams, activeTab, examPeriodFilter, searchQuery, sortBy])
 
-  const countSectionA = useMemo(
-    () =>
-      submittedExams.filter(
-        (e) =>
-          e.section === 'BSIT 2-A' &&
-          (examPeriodFilter === 'ALL' || parseExamDetails(e).examType === examPeriodFilter)
-      ).length,
-    [submittedExams, examPeriodFilter]
-  )
+  const filteredAndSortedPreOral = useMemo(() => {
+    const q = searchQuery.toUpperCase().trim()
+    return preOralGrades
+      .filter((row) => {
+        const matchesTab = activeTab === 'ALL' || row.classList === activeTab
+        const matchesSearch =
+          !q || row.fullName.toUpperCase().includes(q) || row.studentId.includes(q)
+        return matchesTab && matchesSearch
+      })
+      .sort((a, b) => {
+        const gradeA = a.grade && a.grade > 0 ? a.grade : -1
+        const gradeB = b.grade && b.grade > 0 ? b.grade : -1
+        const nameA = a.fullName.toUpperCase()
+        const nameB = b.fullName.toUpperCase()
 
-  const countSectionB = useMemo(
-    () =>
-      submittedExams.filter(
-        (e) =>
-          e.section === 'BSIT 2-B' &&
-          (examPeriodFilter === 'ALL' || parseExamDetails(e).examType === examPeriodFilter)
-      ).length,
-    [submittedExams, examPeriodFilter]
-  )
+        switch (sortBy) {
+          case 'name-desc':
+            return nameB.localeCompare(nameA)
+          case 'score-desc':
+            return gradeB - gradeA || nameA.localeCompare(nameB)
+          case 'score-asc':
+            return gradeA - gradeB || nameA.localeCompare(nameB)
+          case 'name-asc':
+          default:
+            return nameA.localeCompare(nameB)
+        }
+      })
+  }, [activeTab, searchQuery, sortBy])
+
+  const countSectionA = useMemo(() => {
+    if (examPeriodFilter === 'PREORAL') {
+      return preOralGrades.filter((g) => g.classList === 'BSIT 2-A').length
+    }
+    return submittedExams.filter(
+      (e) =>
+        e.section === 'BSIT 2-A' &&
+        (examPeriodFilter === 'ALL' || parseExamDetails(e).examType === examPeriodFilter)
+    ).length
+  }, [submittedExams, examPeriodFilter])
+
+  const countSectionB = useMemo(() => {
+    if (examPeriodFilter === 'PREORAL') {
+      return preOralGrades.filter((g) => g.classList === 'BSIT 2-B').length
+    }
+    return submittedExams.filter(
+      (e) =>
+        e.section === 'BSIT 2-B' &&
+        (examPeriodFilter === 'ALL' || parseExamDetails(e).examType === examPeriodFilter)
+    ).length
+  }, [submittedExams, examPeriodFilter])
 
   const toggleRow = (id: string) => {
     setExpandedRow((prev) => (prev === id ? null : id))
@@ -161,10 +195,11 @@ export default function ViewScore() {
               value={examPeriodFilter}
               onChange={setExamPeriodFilter}
               options={[
-                { value: 'ALL', label: 'All' },
-                { value: 'PRELIM', label: 'Prelim' },
+                { value: 'PREORAL', label: 'Pre-Oral' },
+                { value: 'PREFINAL', label: 'Pre-Final' },
                 { value: 'MIDTERM', label: 'Midterm' },
-                { value: 'PREFINAL', label: 'Pre-Final' }
+                { value: 'PRELIM', label: 'Prelim' },
+                { value: 'ALL', label: 'All Exams' }
               ]}
             />
           </div>
@@ -255,7 +290,74 @@ export default function ViewScore() {
         )}
 
         <div className="liquid-glass rounded-3xl overflow-hidden">
-          {loading ? (
+          {examPeriodFilter === 'PREORAL' ? (
+            filteredAndSortedPreOral.length === 0 ? (
+              <div className="py-16 text-center text-xs text-[#6e6e73]">
+                No matching records found.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-sm">
+                  <thead>
+                    <tr className="bg-black/[0.025] border-b border-black/[0.06] text-[#515154] font-medium text-xs">
+                      <th className="py-3.5 px-4 w-10 text-center">#</th>
+                      <th className="py-3.5 px-4">Student ID</th>
+                      <th className="py-3.5 px-4">Student Name</th>
+                      {activeTab === 'ALL' && <th className="py-3.5 px-4">Class</th>}
+                      <th className="py-3.5 px-4 text-center">Pre-Oral Grade</th>
+                      <th className="py-3.5 px-4 text-center">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-black/[0.05]">
+                    {filteredAndSortedPreOral.map((row, index) => {
+                      const isInc = !row.grade || row.grade <= 0
+                      return (
+                        <tr
+                          key={row.studentId}
+                          className="hover:bg-white/60 liquid-transition"
+                        >
+                          <td className="py-3.5 px-4 text-center text-[#6e6e73] font-mono text-xs tabular-nums">
+                            {index + 1}
+                          </td>
+                          <td className="py-3.5 px-4 font-mono text-xs text-[#515154] tabular-nums">
+                            {row.studentId}
+                          </td>
+                          <td className="py-3.5 px-4 font-medium text-[#1d1d1f] uppercase text-xs sm:text-sm">
+                            {row.fullName.toUpperCase()}
+                          </td>
+                          {activeTab === 'ALL' && (
+                            <td className="py-3.5 px-4 text-xs text-[#515154]">{row.classList}</td>
+                          )}
+                          <td className="py-3.5 px-4 text-center">
+                            <span
+                              className={`inline-flex px-2.5 py-0.5 rounded-lg text-xs font-semibold tabular-nums ${
+                                isInc
+                                  ? 'bg-red-500/12 text-red-700'
+                                  : 'bg-emerald-500/12 text-emerald-700'
+                              }`}
+                            >
+                              {isInc ? 'INC' : row.grade}
+                            </span>
+                          </td>
+                          <td className="py-3.5 px-4 text-center">
+                            <span
+                              className={`inline-flex px-2.5 py-0.5 rounded-md text-[11px] font-medium ${
+                                isInc
+                                  ? 'bg-amber-500/12 text-amber-800'
+                                  : 'bg-black/[0.05] text-[#515154]'
+                              }`}
+                            >
+                              {isInc ? 'Incomplete' : 'Passed'}
+                            </span>
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )
+          ) : loading ? (
             <div className="py-16 text-center text-xs text-[#6e6e73]">Loading scores...</div>
           ) : filteredAndSortedExams.length === 0 ? (
             <div className="py-16 text-center text-xs text-[#6e6e73]">
